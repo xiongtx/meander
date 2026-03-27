@@ -326,6 +326,26 @@ compilation decisions."
 
 (defop op-fail :fail [])
 
+(defn op-cont-def
+  "Define a continuation function that can be shared across OR branches.
+  `symbol` is the function name, `params` are the parameter symbols,
+  `cont` is the continuation body IR, and `body` is the IR that may
+  call the continuation."
+  [symbol params cont body]
+  {:op :cont-def
+   :symbol symbol
+   :params params
+   :cont cont
+   :body body})
+
+(defn op-cont-call
+  "Call a continuation function defined by op-cont-def.
+  `symbol` is the function name and `args` are the argument forms."
+  [symbol args]
+  {:op :cont-call
+   :symbol symbol
+   :args args})
+
 (defn op=
   {:arglists '([node op])}
   [x k]
@@ -1663,6 +1683,17 @@ compilation decisions."
   (take-form (:n ir)
              (compile* (:target ir) fail kind)
              (:kind ir)))
+
+(defmethod compile* :cont-def
+  [ir fail kind]
+  (let [f-sym (:symbol ir)
+        params (:params ir)]
+    `(letfn [(~f-sym [~@params] ~(compile* (:cont ir) fail kind))]
+       ~(compile* (:body ir) fail kind))))
+
+(defmethod compile* :cont-call
+  [ir fail kind]
+  `(~(:symbol ir) ~@(:args ir)))
 
 (defmethod compile* :default
   [ir fail kind]

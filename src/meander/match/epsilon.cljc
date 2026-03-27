@@ -476,15 +476,36 @@
 
          ::r.match.syntax/or
          (let [unbound-mvrs (r.matrix/unbound-mvrs row node)
-               row* (r.matrix/add-vars row unbound-mvrs)]
+               row* (r.matrix/add-vars row unbound-mvrs)
+               ;; Compute variables newly bound by the OR alternatives
+               or-vars (r.syntax/variables node)
+               bound-vars (:env row)
+               new-vars (set/difference or-vars bound-vars)
+               new-var-syms (mapv :symbol new-vars)
+               has-remaining-cols? (seq (:cols row*))]
            (reduce
             (fn [dt mvr]
               (r.ir/op-mvr-init (:symbol mvr)
                 dt))
-            (compile targets (mapv
-                              (fn [node]
-                                (first (r.matrix/prepend-column [row*] [node])))
-                              (:arguments node)))
+            (if (and has-remaining-cols? (seq new-var-syms))
+              ;; Optimization: compile the continuation (remaining columns)
+              ;; ONCE and share it across OR branches via a letfn.
+              ;; This avoids 2^N code blowup when multiple OR patterns appear
+              ;; in the same row (e.g., map values).
+              (let [cont-sym (gensym "or_cont__")
+                    cont-body (compile targets* [row*])
+                    or-ir (compile [(first targets)]
+                            (mapv (fn [alt-node]
+                                    (assoc row*
+                                           :cols [alt-node]
+                                           :rhs (r.ir/op-cont-call cont-sym new-var-syms)))
+                                  (:arguments node)))]
+                (r.ir/op-cont-def cont-sym new-var-syms cont-body or-ir))
+              ;; No remaining columns or no new variables: use original approach
+              (compile targets (mapv
+                                (fn [node]
+                                  (first (r.matrix/prepend-column [row*] [node])))
+                                (:arguments node))))
             unbound-mvrs))))
      (r.matrix/first-column matrix)
      (r.matrix/drop-column matrix))))
